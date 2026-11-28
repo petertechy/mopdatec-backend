@@ -13,6 +13,7 @@ import { usageRouter } from "./routes/usage";
 import { portalRouter } from "./routes/portal";
 import { paymentsRouter } from "./routes/payments";
 import { statsRouter } from "./routes/stats";
+import { awardsRouter, startAwardsJobs } from "./modules/awards";
 import { ensureBootstrapAdmin } from "./services/adminService";
 import { startExpiryCron } from "./services/expiryService";
 import { startUsagePoller } from "./services/usageService";
@@ -74,6 +75,8 @@ app.use("/api/usage", usageRouter);
 app.use("/api/portal", portalRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/stats", statsRouter);
+// MOPDATEC Awards (paid voting), a self-contained module, see src/modules/awards
+app.use("/api/awards", awardsRouter);
 
 app.use((req, res) => {
   res.status(404).json({ error: `No route: ${req.method} ${req.path}` });
@@ -103,6 +106,7 @@ ensureBootstrapAdmin()
     startRouterHealthMonitor();
     startUsagePoller();
     startNotificationCron();
+    startAwardsJobs();
     httpServer.listen(env.port, () => {
       console.log(`[server] listening on :${env.port} (${env.nodeEnv})`);
     });
