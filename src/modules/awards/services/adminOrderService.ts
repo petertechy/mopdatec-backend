@@ -26,6 +26,11 @@ export interface AdminOrder {
   reviewNote: string | null;
   paidAt: string | null;
   createdAt: string;
+  /** Card order made on test keys (never real money) */
+  isTest: boolean;
+  /** Set when the test order was cleared; its votes no longer count */
+  voidedAt: string | null;
+  voidedBy: string | null;
   receipts: { id: number; mimeType: string; sizeBytes: number; uploadedAt: string }[];
 }
 
@@ -61,6 +66,9 @@ function mapOrder(r: any): AdminOrder {
     reviewNote: r.review_note,
     paidAt: iso(r.paid_at),
     createdAt: iso(r.created_at)!,
+    isTest: r.is_test,
+    voidedAt: iso(r.voided_at),
+    voidedBy: r.voided_by,
     receipts: (r.receipts || []).map((x: any) => ({ ...x, id: Number(x.id), uploadedAt: new Date(x.uploadedAt).toISOString() })),
   };
 }
@@ -117,10 +125,15 @@ export async function orderSummary() {
       count(*) FILTER (WHERE status = 'needs_review')::int AS needs_review,
       count(*) FILTER (WHERE status = 'paid')::int AS paid_orders,
       COALESCE(sum(vote_count) FILTER (WHERE status = 'paid'), 0)::bigint AS paid_votes,
-      COALESCE(sum(amount_kobo) FILTER (WHERE status = 'paid'), 0)::bigint AS paid_kobo,
-      COALESCE(sum(amount_kobo) FILTER (WHERE status = 'paid' AND method = 'gateway'), 0)::bigint AS card_kobo,
+      -- Revenue is REAL money only: test-key card payments are excluded (votes above still include them, matching the leaderboard)
+      COALESCE(sum(amount_kobo) FILTER (WHERE status = 'paid' AND NOT is_test), 0)::bigint AS paid_kobo,
+      COALESCE(sum(amount_kobo) FILTER (WHERE status = 'paid' AND method = 'gateway' AND NOT is_test), 0)::bigint AS card_kobo,
       COALESCE(sum(amount_kobo) FILTER (WHERE status = 'paid' AND method = 'bank_transfer'), 0)::bigint AS transfer_kobo
-    FROM awards_orders`);
+    FROM awards_orders WHERE voided_at IS NULL`);
+  const t = await pool.query(`
+    SELECT count(*)::int AS orders, COALESCE(sum(v.votes), 0)::bigint AS votes
+    FROM awards_orders o LEFT JOIN awards_votes v ON v.order_id = o.id
+    WHERE o.is_test AND o.voided_at IS NULL`);
   const r = rows[0];
   return {
     awaitingReview: r.awaiting_review,
@@ -130,6 +143,9 @@ export async function orderSummary() {
     paidKobo: Number(r.paid_kobo),
     cardKobo: Number(r.card_kobo),
     transferKobo: Number(r.transfer_kobo),
+    // Test-card orders not yet cleared, and the votes they put on the leaderboard
+    testOrders: t.rows[0].orders,
+    testVotes: Number(t.rows[0].votes),
   };
 }
 
@@ -222,4 +238,43 @@ export async function rejectBankTransfer(reference: string, adminUsername: strin
     nominee: order.nominee.fullName,
   });
   return order;
+}
+
+/**
+ * "Clear test card votes": removes every vote that came from a card payment
+ * made on TEST keys (is_test), which were never real money. Bank transfers
+ * are never touched, because they're real money even during testing. The
+ * orders themselves are kept, marked voided, so the history stays complete,
+ * and confirmGatewayOrder refuses to ever credit them again. Safe to run at
+ * any time, including after going live: live-key orders are never is_test.
+ */
+export async function clearTestVotes(adminUsername: string): Promise<{ orders: number; votes: number }> {
+  const client = await pool.connect();
+  let result: { orders: number; votes: number };
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `SELECT id FROM awards_orders WHERE is_test AND method = 'gateway' AND voided_at IS NULL FOR UPDATE`,
+    );
+    const ids = rows.map((r) => r.id);
+    let votes = 0;
+    if (ids.length) {
+      const del = await client.query(`DELETE FROM awards_votes WHERE order_id = ANY($1::bigint[]) RETURNING votes`, [ids]);
+      votes = del.rows.reduce((sum, r) => sum + Number(r.votes), 0);
+      await client.query(
+        `UPDATE awards_orders SET voided_at = now(), voided_by = $2, updated_at = now() WHERE id = ANY($1::bigint[])`,
+        [ids, adminUsername],
+      );
+    }
+    await client.query("COMMIT");
+    result = { orders: ids.length, votes };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+  invalidateOverviewCache();
+  await logAction(adminUsername, "awards_test_votes_cleared", result);
+  return result;
 }

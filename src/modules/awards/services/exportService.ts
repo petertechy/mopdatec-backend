@@ -59,13 +59,13 @@ export async function ordersCsv(): Promise<string> {
     [
       "Reference", "Created (WAT)", "Status", "Method", "Gateway", "Votes", "Amount (NGN)", "Nominee", "Category",
       "Voter name", "Voter phone", "Voter email", "Payer account name", "Bank alert reference", "Gateway transaction ID",
-      "Gateway amount (NGN)", "Paid/approved (WAT)", "Reviewed by", "Reviewed (WAT)", "Review note", "Problem", "Receipts",
+      "Gateway amount (NGN)", "Paid/approved (WAT)", "Reviewed by", "Reviewed (WAT)", "Review note", "Problem", "Receipts", "Test payment (no real money)", "Test votes cleared (WAT)",
     ],
     rows.map((r) => [
       r.reference, wat(r.created_at), r.status, r.method, r.gateway, r.vote_count, naira(r.amount_kobo), r.nominee, r.category,
       r.voter_name, r.voter_phone, r.voter_email, r.payer_name, r.bank_reference, r.gateway_transaction_id,
       r.gateway_amount_kobo == null ? "" : naira(r.gateway_amount_kobo), wat(r.paid_at), r.reviewed_by, wat(r.reviewed_at),
-      r.review_note, r.failure_reason, r.receipts,
+      r.review_note, r.failure_reason, r.receipts, r.is_test ? "yes" : "no", wat(r.voided_at),
     ]),
   );
 }

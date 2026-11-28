@@ -126,6 +126,23 @@ CREATE INDEX IF NOT EXISTS idx_awards_orders_phone ON awards_orders(voter_phone)
 CREATE UNIQUE INDEX IF NOT EXISTS uq_awards_orders_bank_reference
   ON awards_orders (lower(bank_reference)) WHERE bank_reference IS NOT NULL;
 
+-- Added after first deploy (ALTER ... IF NOT EXISTS, so it works on both new and existing databases).
+--
+-- is_test: card orders created while the gateway was on TEST keys (no real
+-- money). Set once, at creation, and never changed. Bank transfers are always
+-- false, because they're real money even during testing.
+-- voided_at/by: set by "Clear test card votes" (adminOrderService.clearTestVotes).
+-- The order is kept for the record, but its votes are removed and it can never
+-- be credited again. Only is_test orders can ever be voided.
+ALTER TABLE awards_orders ADD COLUMN IF NOT EXISTS is_test   BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE awards_orders ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ;
+ALTER TABLE awards_orders ADD COLUMN IF NOT EXISTS voided_by TEXT;
+
+-- The awards night, shown on the public site and policies, editable in Voting settings.
+ALTER TABLE awards_polls ADD COLUMN IF NOT EXISTS event_name  TEXT NOT NULL DEFAULT 'MOPDATEC Day Season 19';
+ALTER TABLE awards_polls ADD COLUMN IF NOT EXISTS event_date  TEXT NOT NULL DEFAULT '16 December 2026';
+ALTER TABLE awards_polls ADD COLUMN IF NOT EXISTS event_venue TEXT NOT NULL DEFAULT 'Abeokuta Sport Club, Oke-Ilewo, Abeokuta';
+
 -- The vote ledger, and the only thing results are computed from. One row per
 -- paid order; UNIQUE(order_id) makes counting idempotent.
 CREATE TABLE IF NOT EXISTS awards_votes (

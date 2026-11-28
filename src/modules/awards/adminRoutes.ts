@@ -4,6 +4,7 @@ import { AuthedRequest, requireAdmin } from "../../middleware/auth";
 import { asyncHandler } from "./http";
 import {
   approveBankTransfer,
+  clearTestVotes,
   getOrder,
   getReceipt,
   listOrders,
@@ -72,6 +73,17 @@ awardsAdminRouter.get(
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
     res.send(receipt.content);
+  }),
+);
+
+// "Clear test card votes". The body must say {"confirm":"CLEAR"}, so a stray
+// request can't trigger it. Only test-key card orders are affected (see
+// adminOrderService.clearTestVotes), and the action is audit-logged.
+awardsAdminRouter.post(
+  "/test-votes/clear",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (req.body?.confirm !== "CLEAR") return res.status(400).json({ error: 'Type CLEAR to confirm' });
+    res.json(await clearTestVotes(req.admin!.username));
   }),
 );
 

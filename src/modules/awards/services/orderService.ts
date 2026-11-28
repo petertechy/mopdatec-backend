@@ -1,5 +1,5 @@
 import { pool } from "../../../db/pool";
-import { awardsConfig } from "../config";
+import { awardsConfig, isTestMode } from "../config";
 import { getGateway, GatewayNotConfiguredError, VerifyResult } from "../payments";
 import { getNomineeForOrder, invalidateOverviewCache } from "./pollService";
 import {
@@ -96,8 +96,8 @@ export async function createGatewayOrder(input: CreateGatewayOrderInput): Promis
   await pool.query(
     `INSERT INTO awards_orders
        (reference, poll_id, category_id, nominee_id, vote_count, unit_price_kobo, amount_kobo,
-        method, gateway, status, voter_name, voter_phone, voter_email, ip_address, user_agent)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'gateway', $8, 'pending', $9, $10, $11, $12, $13)`,
+        method, gateway, status, voter_name, voter_phone, voter_email, ip_address, user_agent, is_test)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'gateway', $8, 'pending', $9, $10, $11, $12, $13, $14)`,
     [
       reference,
       nominee.pollId,
@@ -112,6 +112,8 @@ export async function createGatewayOrder(input: CreateGatewayOrderInput): Promis
       input.voterEmail,
       input.ip,
       input.userAgent?.slice(0, 500) ?? null,
+      // Decided once, here: test-key card payments are never real money
+      isTestMode(),
     ],
   );
 
@@ -200,10 +202,12 @@ function verifyThrottled(reference: string, force: boolean): boolean {
  * `force` skips the per-reference throttle (used by the signed webhook).
  */
 export async function confirmGatewayOrder(reference: string, opts: { force?: boolean } = {}): Promise<OrderStatus | null> {
-  const { rows } = await pool.query(`SELECT id, status, method, gateway FROM awards_orders WHERE reference = $1`, [reference]);
+  const { rows } = await pool.query(`SELECT id, status, method, gateway, voided_at FROM awards_orders WHERE reference = $1`, [reference]);
   if (!rows.length) return null;
   const pre = rows[0];
   if (pre.method !== "gateway") return pre.status;
+  // Cleared test orders are finished for good. Never verify or credit them again.
+  if (pre.voided_at) return pre.status;
   if (pre.status !== "pending" && pre.status !== "failed") return pre.status;
   if (verifyThrottled(reference, !!opts.force)) return pre.status;
 
@@ -232,12 +236,17 @@ export async function confirmGatewayOrder(reference: string, opts: { force?: boo
     await client.query("BEGIN");
     const locked = await client.query(
       `SELECT o.id, o.reference, o.status, o.amount_kobo, o.vote_count, o.poll_id, o.category_id, o.nominee_id,
-              p.voting_closes_at
+              o.voided_at, p.voting_closes_at
        FROM awards_orders o JOIN awards_polls p ON p.id = o.poll_id
        WHERE o.reference = $1 FOR UPDATE OF o`,
       [reference],
     );
     const o = locked.rows[0];
+    // Re-checked under the lock: the order may have been cleared while we were talking to the gateway
+    if (o.voided_at) {
+      await client.query("COMMIT");
+      return o.status;
+    }
     const decision = decideCredit(
       { reference: o.reference, status: o.status, amountKobo: Number(o.amount_kobo) },
       verify,
@@ -312,7 +321,7 @@ export interface PublicOrderStatus {
  */
 export async function getPublicOrderStatus(reference: string): Promise<PublicOrderStatus | null> {
   const { rows } = await pool.query(
-    `SELECT o.reference, o.status, o.method, o.vote_count, o.amount_kobo, o.created_at, o.review_note,
+    `SELECT o.reference, o.status, o.method, o.vote_count, o.amount_kobo, o.created_at, o.review_note, o.voided_at,
             (SELECT count(*)::int FROM awards_receipts r WHERE r.order_id = o.id) AS receipt_count,
             n.slug, n.full_name, n.photo_url, c.name AS category_name
      FROM awards_orders o
@@ -325,7 +334,8 @@ export async function getPublicOrderStatus(reference: string): Promise<PublicOrd
   const r = rows[0];
   return {
     reference: r.reference,
-    status: r.status,
+    // A cleared test order no longer counts, so don't show it as paid
+    status: r.voided_at ? "failed" : r.status,
     method: r.method,
     votes: r.vote_count,
     amountKobo: Number(r.amount_kobo),
@@ -333,7 +343,7 @@ export async function getPublicOrderStatus(reference: string): Promise<PublicOrd
     categoryName: r.category_name,
     createdAt: new Date(r.created_at).toISOString(),
     receiptCount: r.receipt_count,
-    reviewNote: r.status === "rejected" ? r.review_note : null,
+    reviewNote: r.voided_at ? "This was a test payment and was cleared before real voting began." : r.status === "rejected" ? r.review_note : null,
   };
 }
 
@@ -346,7 +356,7 @@ let reconcileTimer: NodeJS.Timeout | null = null;
 async function reconcilePendingOrders(): Promise<void> {
   const { rows } = await pool.query(
     `SELECT reference FROM awards_orders
-     WHERE method = 'gateway'
+     WHERE method = 'gateway' AND voided_at IS NULL
        AND (
          (status = 'pending' AND created_at > now() - interval '48 hours')
          -- closed off below after 24h, but keep checking for a late payment
@@ -370,7 +380,7 @@ async function reconcilePendingOrders(): Promise<void> {
   // rules.decideCredit), so no real payment is ever lost by this.
   await pool.query(
     `UPDATE awards_orders SET status = 'failed', failure_reason = 'abandoned', updated_at = now()
-     WHERE method = 'gateway' AND status = 'pending' AND created_at < now() - interval '24 hours'`,
+     WHERE method = 'gateway' AND status = 'pending' AND voided_at IS NULL AND created_at < now() - interval '24 hours'`,
   );
 }
 

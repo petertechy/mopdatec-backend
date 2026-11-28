@@ -10,6 +10,9 @@ export interface PublicPoll {
   pricePerVoteKobo: number;
   status: "draft" | "open" | "closed";
   resultsPublic: boolean;
+  eventName: string;
+  eventDate: string;
+  eventVenue: string;
 }
 
 export interface PublicNominee {
@@ -49,6 +52,9 @@ function mapPoll(r: any): PublicPoll {
     pricePerVoteKobo: Number(r.price_per_vote_kobo),
     status: r.status,
     resultsPublic: r.results_public,
+    eventName: r.event_name,
+    eventDate: r.event_date,
+    eventVenue: r.event_venue,
   };
 }
 

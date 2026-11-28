@@ -43,6 +43,10 @@ export interface AdminPoll {
   pricePerVoteKobo: number;
   status: "draft" | "open" | "closed";
   resultsPublic: boolean;
+  eventName: string;
+  eventDate: string;
+  eventVenue: string;
+  /** Orders that lock the price: everything except cleared test orders */
   orderCount: number;
 }
 
@@ -57,7 +61,7 @@ async function currentPollId(): Promise<number> {
 export async function getAdminContent(): Promise<{ poll: AdminPoll; categories: AdminCategory[] }> {
   const pollId = await currentPollId();
   const [p, cats, noms] = await Promise.all([
-    pool.query(`SELECT p.*, (SELECT count(*)::int FROM awards_orders o WHERE o.poll_id = p.id) AS order_count FROM awards_polls p WHERE id = $1`, [pollId]),
+    pool.query(`SELECT p.*, (SELECT count(*)::int FROM awards_orders o WHERE o.poll_id = p.id AND o.voided_at IS NULL) AS order_count FROM awards_polls p WHERE id = $1`, [pollId]),
     pool.query(`SELECT * FROM awards_categories WHERE poll_id = $1 ORDER BY sort_order, id`, [pollId]),
     pool.query(
       `SELECT n.*,
@@ -79,6 +83,9 @@ export async function getAdminContent(): Promise<{ poll: AdminPoll; categories: 
     pricePerVoteKobo: Number(r.price_per_vote_kobo),
     status: r.status,
     resultsPublic: r.results_public,
+    eventName: r.event_name,
+    eventDate: r.event_date,
+    eventVenue: r.event_venue,
     orderCount: r.order_count,
   };
   const byCat = new Map<number, AdminNominee[]>();
@@ -130,6 +137,9 @@ export interface PollUpdate {
   status?: "draft" | "open" | "closed";
   resultsPublic?: boolean;
   pricePerVoteKobo?: number;
+  eventName?: string;
+  eventDate?: string;
+  eventVenue?: string;
 }
 
 export async function updatePoll(admin: string, patch: PollUpdate): Promise<AdminPoll> {
@@ -148,10 +158,15 @@ export async function updatePoll(admin: string, patch: PollUpdate): Promise<Admi
   }
   const title = patch.title !== undefined ? cleanText(patch.title, 120) : poll.title;
   if (!title) throw new OrderError("Title can't be empty");
+  const eventName = patch.eventName !== undefined ? cleanText(patch.eventName, 120) : poll.eventName;
+  const eventDate = patch.eventDate !== undefined ? cleanText(patch.eventDate, 60) : poll.eventDate;
+  const eventVenue = patch.eventVenue !== undefined ? cleanText(patch.eventVenue, 160) : poll.eventVenue;
+  if (!eventName || !eventDate || !eventVenue) throw new OrderError("Awards night name, date and venue are all required");
 
   await pool.query(
     `UPDATE awards_polls SET title = $2, description = $3, voting_opens_at = $4, voting_closes_at = $5,
-       status = $6, results_public = $7, price_per_vote_kobo = $8 WHERE id = $1`,
+       status = $6, results_public = $7, price_per_vote_kobo = $8,
+       event_name = $9, event_date = $10, event_venue = $11 WHERE id = $1`,
     [
       poll.id,
       title,
@@ -161,6 +176,9 @@ export async function updatePoll(admin: string, patch: PollUpdate): Promise<Admi
       patch.status ?? poll.status,
       patch.resultsPublic ?? poll.resultsPublic,
       patch.pricePerVoteKobo ?? poll.pricePerVoteKobo,
+      eventName,
+      eventDate,
+      eventVenue,
     ],
   );
   await changed(admin, "awards_poll_updated", { before: poll, changes: patch });

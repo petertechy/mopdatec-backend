@@ -63,6 +63,9 @@ const pollSchema = z.object({
   status: z.enum(["draft", "open", "closed"]).optional(),
   resultsPublic: z.boolean().optional(),
   pricePerVoteKobo: z.number().int().optional(),
+  eventName: z.string().max(120).optional(),
+  eventDate: z.string().max(60).optional(),
+  eventVenue: z.string().max(160).optional(),
 });
 r.patch(
   "/poll",
