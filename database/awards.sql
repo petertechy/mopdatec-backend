@@ -339,6 +339,7 @@ BEGIN
     (11, 'Young Entrepreneur of the Year', 4, 'Kolex', NULL, NULL),
     (11, 'Young Entrepreneur of the Year', 5, 'Engr Smith', NULL, NULL),
     (11, 'Young Entrepreneur of the Year', 6, 'Olamosco', NULL, NULL),
+    (11, 'Young Entrepreneur of the Year', 7, 'Small Dee Enterprises', NULL, NULL),
     (12, 'Best Leader of the Year', 1, 'Comr Titus', NULL, NULL),
     (12, 'Best Leader of the Year', 2, 'Baba Bose', NULL, NULL),
     (12, 'Best Leader of the Year', 3, 'Yah Salam', NULL, NULL),
