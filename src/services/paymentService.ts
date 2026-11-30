@@ -81,7 +81,9 @@ export function verifyWebhookSignature(
     .createHmac("sha512", env.paystack.secretKey)
     .update(rawBody)
     .digest("hex");
-  return hash === signature;
+  const a = Buffer.from(hash, "utf8");
+  const b = Buffer.from(signature, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export interface PaymentStatus {
@@ -171,37 +173,59 @@ export async function fulfillPayment(
   reference: string,
   transaction?: any,
 ): Promise<boolean> {
-  const { rows } = await pool.query(
-    "SELECT * FROM payments WHERE reference = $1",
-    [reference],
-  );
-  if (!rows.length) {
-    console.warn(
-      `[paymentService] webhook for unknown reference: ${reference}`,
+  // The webhook and the customer's own status poll (reconcileWithPaystack)
+  // routinely arrive within the same second for one payment. Without a row
+  // lock both would see voucher_pin IS NULL and each issue a voucher — one
+  // paid sale, two working PINs. SELECT ... FOR UPDATE serialises them: the
+  // second caller waits, then sees the first one's PIN and no-ops.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      "SELECT * FROM payments WHERE reference = $1 FOR UPDATE",
+      [reference],
     );
-    return false;
-  }
-  const payment = rows[0];
-  if (payment.voucher_pin) return true; // already fulfilled
+    if (!rows.length) {
+      await client.query("ROLLBACK");
+      console.warn(
+        `[paymentService] webhook for unknown reference: ${reference}`,
+      );
+      return false;
+    }
+    const payment = rows[0];
+    if (payment.voucher_pin) {
+      await client.query("ROLLBACK");
+      return true; // already fulfilled
+    }
 
-  if (
-    transaction &&
-    (Number(transaction.amount) !== Number(payment.amount_kobo) ||
-      (transaction.currency && transaction.currency !== "NGN"))
-  ) {
-    console.error(
-      `[paymentService] Paystack amount/currency mismatch for ${reference}`,
+    if (
+      transaction &&
+      (Number(transaction.amount) !== Number(payment.amount_kobo) ||
+        (transaction.currency && transaction.currency !== "NGN"))
+    ) {
+      await client.query("ROLLBACK");
+      console.error(
+        `[paymentService] Paystack amount/currency mismatch for ${reference}`,
+      );
+      return false;
+    }
+
+    // createVoucherBatch commits the voucher row on its own pool connection,
+    // so the voucher_pin foreign key below is already satisfied.
+    const [voucher] = await createVoucherBatch(payment.plan_key, 1);
+
+    await client.query(
+      `UPDATE payments SET status = 'success', voucher_pin = $1, verified_at = now() WHERE reference = $2`,
+      [voucher.pin, reference],
     );
-    return false;
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-
-  const [voucher] = await createVoucherBatch(payment.plan_key, 1);
-
-  await pool.query(
-    `UPDATE payments SET status = 'success', voucher_pin = $1, verified_at = now() WHERE reference = $2`,
-    [voucher.pin, reference],
-  );
-  return true;
 }
 
 export async function markPaymentFailed(reference: string): Promise<void> {
