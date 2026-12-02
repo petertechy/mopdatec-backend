@@ -1,5 +1,5 @@
 import express, { Request, Router } from "express";
-import { attachReceipt, createBankTransferOrder } from "./services/bankTransferService";
+import { attachReceipt, bankTransferEnabled, createBankTransferOrder } from "./services/bankTransferService";
 import { MAX_RECEIPT_BYTES } from "./services/rules";
 import { getPhoto } from "./services/contentService";
 import { z } from "zod";
@@ -30,7 +30,7 @@ awardsPublicRouter.get(
       testMode: isTestMode(),
       cardPaymentsEnabled: awardsConfig.gateway === "paystack" ? !!awardsConfig.paystack.secretKey : false,
       maxVotesPerOrder: awardsConfig.maxVotesPerOrder,
-      bankTransfer: bt.accountNumber ? { bankName: bt.bankName, accountNumber: bt.accountNumber, accountName: bt.accountName } : null,
+      bankTransfer: bankTransferEnabled() ? { bankName: bt.bankName, accountNumber: bt.accountNumber, accountName: bt.accountName } : null,
       contact: {
         phone: awardsConfig.contact.phone || null,
         whatsapp: awardsConfig.contact.whatsapp.replace(/\D/g, "") || null,

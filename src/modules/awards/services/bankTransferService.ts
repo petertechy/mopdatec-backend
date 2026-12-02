@@ -22,7 +22,7 @@ export interface CreatedBankTransferOrder {
 }
 
 export function bankTransferEnabled(): boolean {
-  return !!awardsConfig.bankTransfer.accountNumber;
+  return awardsConfig.bankTransferEnabled && !!awardsConfig.bankTransfer.accountNumber;
 }
 
 /**

@@ -41,6 +41,12 @@ export const awardsConfig = {
     address: process.env.AWARDS_CONTACT_ADDRESS || "",
   },
 
+  // Manual bank transfer is OFF unless AWARDS_BANK_TRANSFER_ENABLED=true, so
+  // Paystack is the only way to pay even with the bank details below still set.
+  // Orders already created by transfer can still upload receipts and be
+  // approved in the admin while it is off.
+  bankTransferEnabled: (process.env.AWARDS_BANK_TRANSFER_ENABLED || "").toLowerCase() === "true",
+
   // Shown to voters for the manual bank-transfer option.
   bankTransfer: {
     bankName: process.env.AWARDS_BANK_NAME || "",
