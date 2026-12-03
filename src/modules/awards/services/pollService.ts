@@ -23,12 +23,8 @@ export interface PublicNominee {
   bio: string | null;
   photoUrl: string | null;
   categoryId: number;
-  /**
-   * Share of the category's votes, 0-100 with one decimal place. null when
-   * the poll's results are hidden. Raw vote counts are deliberately never
-   * sent to the public site; only the admin sees them.
-   */
-  percent: number | null;
+  /** null when the poll's results are hidden */
+  votes: number | null;
 }
 
 export interface PublicCategory {
@@ -36,6 +32,7 @@ export interface PublicCategory {
   slug: string;
   name: string;
   description: string | null;
+  totalVotes: number | null;
   nominees: PublicNominee[];
 }
 
@@ -113,16 +110,9 @@ async function loadPollOverview(): Promise<PollOverview | null> {
     ),
   ]);
 
-  // Category totals, used only to turn raw counts into percentages
-  const categoryTotals = new Map<number, number>();
-  for (const r of noms.rows) {
-    categoryTotals.set(r.category_id, (categoryTotals.get(r.category_id) || 0) + Number(r.votes));
-  }
-
   const byCategory = new Map<number, PublicNominee[]>();
   for (const r of noms.rows) {
     const list = byCategory.get(r.category_id) || [];
-    const total = categoryTotals.get(r.category_id) || 0;
     list.push({
       id: r.id,
       slug: r.slug,
@@ -131,7 +121,7 @@ async function loadPollOverview(): Promise<PollOverview | null> {
       bio: r.bio,
       photoUrl: r.photo_url,
       categoryId: r.category_id,
-      percent: poll.resultsPublic ? (total > 0 ? Math.round((Number(r.votes) / total) * 1000) / 10 : 0) : null,
+      votes: poll.resultsPublic ? Number(r.votes) : null,
     });
     byCategory.set(r.category_id, list);
   }
@@ -143,6 +133,7 @@ async function loadPollOverview(): Promise<PollOverview | null> {
       slug: c.slug,
       name: c.name,
       description: c.description,
+      totalVotes: poll.resultsPublic ? nominees.reduce((s, n) => s + (n.votes || 0), 0) : null,
       nominees,
     };
   });
