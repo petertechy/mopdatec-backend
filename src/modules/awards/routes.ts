@@ -42,7 +42,7 @@ awardsPublicRouter.get(
 );
 
 // The whole public site's data in one call: poll, categories, nominees and
-// live vote counts (2s cache, see pollService).
+// live vote shares as percentages, never raw counts (2s cache, see pollService).
 awardsPublicRouter.get(
   "/poll",
   rateLimit({ name: "poll", windowMs: 60_000, max: 120 }),
@@ -63,9 +63,9 @@ awardsPublicRouter.get(
       const nominee = category.nominees.find((n) => n.slug === req.params.slug);
       if (nominee) {
         const rank =
-          nominee.votes === null
+          nominee.percent === null
             ? null
-            : 1 + category.nominees.filter((n) => (n.votes || 0) > (nominee.votes || 0)).length;
+            : 1 + category.nominees.filter((n) => (n.percent || 0) > (nominee.percent || 0)).length;
         return res.json({
           poll: overview.poll,
           category: { id: category.id, slug: category.slug, name: category.name, description: category.description },
