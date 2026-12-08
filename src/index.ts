@@ -17,6 +17,7 @@ import { awardsRouter, startAwardsJobs } from "./modules/awards";
 import { ensureBootstrapAdmin } from "./services/adminService";
 import { startExpiryCron } from "./services/expiryService";
 import { startUsagePoller } from "./services/usageService";
+import { startRetentionCron } from "./services/retentionService";
 import { startNotificationCron } from "./services/pushService";
 import { getCachedRouterHealth, startRouterHealthMonitor } from "./services/routerHealthService";
 
@@ -107,6 +108,7 @@ ensureBootstrapAdmin()
     startUsagePoller();
     startNotificationCron();
     startAwardsJobs();
+    startRetentionCron();
     httpServer.listen(env.port, () => {
       console.log(`[server] listening on :${env.port} (${env.nodeEnv})`);
     });
