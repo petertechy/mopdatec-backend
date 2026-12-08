@@ -201,6 +201,27 @@ export function reconcileLostBytes(
   return { closedFloor, lostPending: shortfall, lostBytes: Math.min(shortfall, prev.lostPending) };
 }
 
+// usage_snapshots used to get a row for every live session on every 20s poll,
+// changed or not: about 4,300 rows a day per session, which filled the
+// database. Now a row is written only when a session's byte count changes,
+// plus a heartbeat every SNAPSHOT_HEARTBEAT_MS so an idle session still
+// shows as online (latest_usage treats anything older than 10 minutes as
+// gone) and the usage-detail view still knows when it ended.
+export const SNAPSHOT_HEARTBEAT_MS = 5 * 60 * 1000;
+const lastSnapshot = new Map<string, { bytes: number; at: number }>();
+
+/** True if this reading should be stored. Records it as stored when true. */
+export function shouldWriteSnapshot(pin: string, sessionId: string, bytes: number, now: number): boolean {
+  const key = `${pin}|${sessionId}`;
+  const prev = lastSnapshot.get(key);
+  if (prev && prev.bytes === bytes && now - prev.at < SNAPSHOT_HEARTBEAT_MS) return false;
+  lastSnapshot.set(key, { bytes, at: now });
+  if (lastSnapshot.size > 5_000) {
+    for (const [k, v] of lastSnapshot) if (now - v.at > SNAPSHOT_HEARTBEAT_MS * 2) lastSnapshot.delete(k);
+  }
+  return true;
+}
+
 let syncInFlight: Promise<UsageRow[]> | null = null;
 
 /**
@@ -263,6 +284,7 @@ async function doSync(): Promise<UsageRow[]> {
     if (unchanged && ru.sessions.length === 0) continue;
 
     for (const s of ru.sessions) {
+      if (!shouldWriteSnapshot(v.pin, s.sessionId, s.bytesIn + s.bytesOut, Date.now())) continue;
       await pool.query(
         `INSERT INTO usage_snapshots (voucher_pin, session_id, ip_address, bytes_in, bytes_out, bytes_remaining)
          VALUES ($1, $2, $3, $4, $5, NULL)`,

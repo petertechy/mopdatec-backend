@@ -222,7 +222,15 @@ export async function confirmGatewayOrder(reference: string, opts: { force?: boo
     console.error(`[awards] verify failed for ${reference}:`, err?.message || err);
     return pre.status;
   }
-  await logPaymentEvent({
+  // Store a verify response only when the gateway's answer for this order
+  // changes. Unpaid orders are re-checked every few minutes for up to 72h,
+  // and storing every identical "abandoned" reply filled the database.
+  const lastLogged = await pool.query(
+    `SELECT event_type FROM awards_payment_events
+     WHERE reference = $1 AND kind = 'verify' ORDER BY id DESC LIMIT 1`,
+    [reference],
+  );
+  if (lastLogged.rows[0]?.event_type !== verify.status) await logPaymentEvent({
     gateway: gateway.name,
     kind: "verify",
     eventType: verify.status,
