@@ -371,7 +371,10 @@ async function reconcilePendingOrders(): Promise<void> {
          OR (status = 'failed' AND failure_reason = 'abandoned' AND created_at > now() - interval '72 hours')
        )
        AND created_at < now() - interval '2 minutes'
-     ORDER BY created_at ASC LIMIT 50`,
+     -- Pending first, newest first. With the old oldest-first LIMIT 50,
+     -- 116 waiting orders meant recent payments were never rechecked
+     -- (16 paid orders went uncounted on 2026-12-10).
+     ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 200`,
   );
   for (const r of rows) {
     try {
@@ -394,8 +397,14 @@ async function reconcilePendingOrders(): Promise<void> {
 
 export function startAwardsReconciler(): void {
   if (reconcileTimer) return;
+  let running = false;
   reconcileTimer = setInterval(() => {
-    reconcilePendingOrders().catch((err) => console.error("[awards] reconcile pass failed:", err?.message || err));
+    // A 200-order pass can outlast the interval; never run two at once
+    if (running) return;
+    running = true;
+    reconcilePendingOrders()
+      .catch((err) => console.error("[awards] reconcile pass failed:", err?.message || err))
+      .finally(() => { running = false; });
   }, RECONCILE_EVERY_MS);
   reconcileTimer.unref();
 }
